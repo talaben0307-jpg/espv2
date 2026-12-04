@@ -1,5 +1,6 @@
 local cloneref = cloneref or function(o) return o end
 local Players = cloneref(game:GetService("Players"))
+local Workspace = cloneref(game:GetService("Workspace"))
 local CoreGui = cloneref(game:GetService("CoreGui"))
 local RunService = cloneref(game:GetService("RunService"))
 local UserInputService = cloneref(game:GetService("UserInputService"))
@@ -46,7 +47,6 @@ local Theme = {
 	Accent2 = Color3.fromRGB(170, 80, 255),
 	Text = Color3.fromRGB(240, 240, 248),
 	Danger = Color3.fromRGB(255, 70, 90),
-	Warn = Color3.fromRGB(255, 190, 60),
 }
 
 local ACCENT_GRADIENT = ColorSequence.new({
@@ -234,11 +234,25 @@ local Main = create("Frame", {
 	Parent = MainGui,
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.new(0.5, 0, 0.5, 0),
-	Size = UDim2.new(0, 400, 0, 295),
+	Size = UDim2.new(0, 400, 0, 326),
 	BackgroundColor3 = Theme.Background,
 	BackgroundTransparency = 0.08,
 }, { corner(14) })
 addAccentStroke(Main, 2)
+
+local Scale = create("UIScale", { Parent = Main })
+local function updateScale()
+	if isCleanedUp then return end
+	local cam = Workspace.CurrentCamera
+	if cam then
+		local vs = cam.ViewportSize
+		Scale.Scale = math.clamp(math.min(vs.X / 450, vs.Y / 370), 0.55, 1)
+	end
+end
+updateScale()
+if Workspace.CurrentCamera then
+	track(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale))
+end
 
 local TopBar = create("Frame", {
 	Parent = Main,
@@ -272,7 +286,7 @@ local titleLabel = create("TextLabel", {
 	Position = UDim2.new(0, 14, 0, 0),
 	Size = UDim2.new(1, -84, 1, 0),
 	Font = Enum.Font.GothamBold,
-	Text = "✦ ZENX | HIGHLIGHT ESP",
+	Text = "✦ ZENX | HIGHLIGHT ESP V1.1",
 	TextSize = 14,
 	TextColor3 = Color3.new(1, 1, 1),
 	TextXAlignment = Enum.TextXAlignment.Left,
@@ -302,7 +316,7 @@ end
 local CloseBtn = topButton("✕", -10, Theme.Danger)
 local MinBtn = topButton("–", -44, Theme.ElementHover)
 
-makeDraggable(TopBar, Main, nil)
+makeDraggable(TopBar, Main, Scale)
 
 local FloatBtn = create("TextButton", {
 	Parent = FloatGui,
@@ -502,6 +516,14 @@ end
 local highlights = {}
 local swatchButtons = {}
 
+local function removePlayerHighlight(plr)
+	local hl = highlights[plr]
+	if hl then
+		pcall(function() hl:Destroy() end)
+		highlights[plr] = nil
+	end
+end
+
 local function shouldHighlightPlayer(plr)
 	if not plr or plr == LocalPlayer then return false end
 	if Config.TeamCheck and LocalPlayer.Team and plr.Team and LocalPlayer.Team == plr.Team then
@@ -555,10 +577,9 @@ local function syncHighlights()
 		end
 	end
 
-	for plr, hl in pairs(highlights) do
+	for plr in pairs(highlights) do
 		if not active[plr] then
-			pcall(function() hl:Destroy() end)
-			highlights[plr] = nil
+			removePlayerHighlight(plr)
 		end
 	end
 end
@@ -577,7 +598,7 @@ end
 local function addPaletteSection()
 	local box = create("Frame", {
 		Parent = Page,
-		Size = UDim2.new(1, 0, 0, 74),
+		Size = UDim2.new(1, 0, 0, 102),
 		BackgroundColor3 = Theme.Element,
 		BackgroundTransparency = 0.25,
 	}, { corner(8), stroke(Theme.Stroke, 1, 0.3) })
@@ -597,14 +618,15 @@ local function addPaletteSection()
 	local grid = create("Frame", {
 		Parent = box,
 		BackgroundTransparency = 1,
-		Position = UDim2.new(0, 12, 0, 30),
-		Size = UDim2.new(1, -24, 0, 34),
+		Position = UDim2.new(0, 12, 0, 28),
+		Size = UDim2.new(1, -24, 0, 66),
 	}, {
-		create("UIListLayout", {
+		create("UIGridLayout", {
+			CellSize = UDim2.new(0, 32, 0, 28),
+			CellPadding = UDim2.new(0, 8, 0, 8),
 			FillDirection = Enum.FillDirection.Horizontal,
-			HorizontalAlignment = Enum.HorizontalAlignment.Left,
+			HorizontalAlignment = Enum.HorizontalAlignment.Center,
 			VerticalAlignment = Enum.VerticalAlignment.Center,
-			Padding = UDim.new(0, 8),
 		}),
 	})
 
@@ -612,7 +634,6 @@ local function addPaletteSection()
 		local swStroke = stroke(preset.Color == Config.Color and Color3.new(1, 1, 1) or Theme.Stroke, preset.Color == Config.Color and 2 or 1, 0)
 		local btn = create("TextButton", {
 			Parent = grid,
-			Size = UDim2.new(0, 32, 0, 32),
 			BackgroundColor3 = preset.Color,
 			Text = "",
 			AutoButtonColor = false,
@@ -674,6 +695,10 @@ addSlider("Độ Mờ Nền Highlight", 0, 1, 0.55, function(v)
 	Config.FillTransparency = v
 	refreshColorVisuals()
 end)
+
+track(Players.PlayerRemoving:Connect(function(plr)
+	removePlayerHighlight(plr)
+end))
 
 track(UserInputService.InputBegan:Connect(function(input, gp)
 	if isCleanedUp or gp or UserInputService:GetFocusedTextBox() then return end
