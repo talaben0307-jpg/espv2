@@ -1,0 +1,696 @@
+local cloneref = cloneref or function(o) return o end
+local Players = cloneref(game:GetService("Players"))
+local CoreGui = cloneref(game:GetService("CoreGui"))
+local RunService = cloneref(game:GetService("RunService"))
+local UserInputService = cloneref(game:GetService("UserInputService"))
+local TweenService = cloneref(game:GetService("TweenService"))
+
+local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
+
+local env = (getgenv and getgenv()) or _G
+if env.ZenxHighlightEspCleanup then
+	pcall(env.ZenxHighlightEspCleanup)
+end
+
+local function getGuiParent()
+	if gethui then
+		local ok, hui = pcall(gethui)
+		if ok and hui then return hui end
+	end
+	local ok, core = pcall(function() return CoreGui end)
+	if ok and core then return core end
+	return LocalPlayer:WaitForChild("PlayerGui", 5)
+end
+
+local parentGui = getGuiParent()
+local connections, cleanups, spinners = {}, {}, {}
+local isCleanedUp = false
+
+local function track(conn)
+	table.insert(connections, conn)
+	return conn
+end
+
+local function onCleanup(fn)
+	table.insert(cleanups, fn)
+end
+
+local Theme = {
+	Background = Color3.fromRGB(11, 11, 18),
+	PanelAlt = Color3.fromRGB(26, 22, 42),
+	Element = Color3.fromRGB(26, 26, 40),
+	ElementHover = Color3.fromRGB(38, 38, 58),
+	Off = Color3.fromRGB(54, 54, 76),
+	Stroke = Color3.fromRGB(46, 46, 68),
+	Accent = Color3.fromRGB(0, 229, 255),
+	Accent2 = Color3.fromRGB(170, 80, 255),
+	Text = Color3.fromRGB(240, 240, 248),
+	Danger = Color3.fromRGB(255, 70, 90),
+	Warn = Color3.fromRGB(255, 190, 60),
+}
+
+local ACCENT_GRADIENT = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Theme.Accent),
+	ColorSequenceKeypoint.new(0.5, Theme.Accent2),
+	ColorSequenceKeypoint.new(1, Theme.Accent),
+})
+
+local PRESET_COLORS = {
+	{ Name = "Cyan", Color = Color3.fromRGB(0, 229, 255) },
+	{ Name = "Purple", Color = Color3.fromRGB(170, 80, 255) },
+	{ Name = "Red", Color = Color3.fromRGB(255, 65, 90) },
+	{ Name = "Green", Color = Color3.fromRGB(65, 225, 130) },
+	{ Name = "Yellow", Color = Color3.fromRGB(255, 210, 55) },
+	{ Name = "Orange", Color = Color3.fromRGB(255, 130, 45) },
+	{ Name = "Pink", Color = Color3.fromRGB(255, 85, 185) },
+	{ Name = "White", Color = Color3.fromRGB(245, 245, 255) },
+}
+
+local function create(class, props, children)
+	local inst = Instance.new(class)
+	if inst:IsA("GuiObject") then
+		inst.BorderSizePixel = 0
+	end
+	local parent
+	for k, v in pairs(props or {}) do
+		if k == "Parent" then
+			parent = v
+		else
+			inst[k] = v
+		end
+	end
+	for _, child in ipairs(children or {}) do
+		child.Parent = inst
+	end
+	inst.Parent = parent
+	return inst
+end
+
+local function tween(inst, duration, props)
+	local tw = TweenService:Create(
+		inst,
+		TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		props
+	)
+	tw:Play()
+	return tw
+end
+
+local function corner(radius)
+	return create("UICorner", { CornerRadius = UDim.new(0, radius) })
+end
+
+local function stroke(color, thickness, transparency)
+	return create("UIStroke", {
+		Color = color,
+		Thickness = thickness or 1,
+		Transparency = transparency or 0,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	})
+end
+
+local function addAccentStroke(parent, thickness)
+	local s = create("UIStroke", {
+		Parent = parent,
+		Thickness = thickness,
+		Color = Color3.new(1, 1, 1),
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	})
+	local g = create("UIGradient", { Parent = s, Color = ACCENT_GRADIENT })
+	table.insert(spinners, g)
+	return s
+end
+
+do
+	local lastSpin = 0
+	track(RunService.Heartbeat:Connect(function()
+		if isCleanedUp then return end
+		local now = os.clock()
+		if now - lastSpin < 0.08 then return end
+		lastSpin = now
+		local rot = (now * 60) % 360
+		for i = #spinners, 1, -1 do
+			local g = spinners[i]
+			if not g.Parent then
+				table.remove(spinners, i)
+			else
+				local sg = g:FindFirstAncestorOfClass("ScreenGui")
+				if sg and sg.Enabled then
+					g.Rotation = rot
+				end
+			end
+		end
+	end))
+end
+
+local function isPress(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch
+end
+
+local function isMove(input)
+	return input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch
+end
+
+local function makeDraggable(handle, target, scaleObj)
+	local dragging, moved = false, false
+	local startPos, startInput
+
+	track(handle.InputBegan:Connect(function(input)
+		if isPress(input) then
+			dragging = true
+			moved = false
+			startInput = input.Position
+			startPos = target.Position
+		end
+	end))
+	track(UserInputService.InputChanged:Connect(function(input)
+		if dragging and isMove(input) then
+			local delta = input.Position - startInput
+			if delta.Magnitude > 5 then
+				moved = true
+			end
+			if moved then
+				local s = scaleObj and scaleObj.Scale or 1
+				target.Position = UDim2.new(
+					startPos.X.Scale, startPos.X.Offset + delta.X / s,
+					startPos.Y.Scale, startPos.Y.Offset + delta.Y / s
+				)
+			end
+		end
+	end))
+	track(UserInputService.InputEnded:Connect(function(input)
+		if isPress(input) then
+			dragging = false
+		end
+	end))
+
+	return function()
+		return moved
+	end
+end
+
+local Config = {
+	Enabled = false,
+	TeamCheck = true,
+	Color = PRESET_COLORS[1].Color,
+	FillTransparency = 0.55,
+	OutlineTransparency = 0.05,
+	MenuKey = Enum.KeyCode.Z,
+}
+
+local MainGui = create("ScreenGui", {
+	Name = "ZenxHighlightEspGui",
+	ResetOnSpawn = false,
+	Enabled = true,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	DisplayOrder = 100,
+	Parent = parentGui,
+})
+
+local FloatGui = create("ScreenGui", {
+	Name = "ZenxHighlightEspFloat",
+	ResetOnSpawn = false,
+	Enabled = false,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	DisplayOrder = 101,
+	Parent = parentGui,
+})
+
+local HighlightFolder = create("Folder", {
+	Name = "ZenxHighlightEspFolder",
+	Parent = parentGui,
+})
+
+onCleanup(function()
+	pcall(function() MainGui:Destroy() end)
+	pcall(function() FloatGui:Destroy() end)
+	pcall(function() HighlightFolder:Destroy() end)
+end)
+
+local Main = create("Frame", {
+	Name = "Main",
+	Parent = MainGui,
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
+	Size = UDim2.new(0, 400, 0, 295),
+	BackgroundColor3 = Theme.Background,
+	BackgroundTransparency = 0.08,
+}, { corner(14) })
+addAccentStroke(Main, 2)
+
+local TopBar = create("Frame", {
+	Parent = Main,
+	BackgroundColor3 = Theme.PanelAlt,
+	BackgroundTransparency = 0.25,
+	Size = UDim2.new(1, 0, 0, 42),
+	ZIndex = 3,
+}, { corner(14) })
+
+create("Frame", {
+	Parent = Main,
+	BackgroundColor3 = Theme.PanelAlt,
+	BackgroundTransparency = 0.25,
+	Position = UDim2.new(0, 0, 0, 26),
+	Size = UDim2.new(1, 0, 0, 16),
+	ZIndex = 2,
+})
+
+create("Frame", {
+	Parent = Main,
+	BackgroundColor3 = Theme.Accent,
+	BackgroundTransparency = 0.4,
+	Position = UDim2.new(0, 0, 0, 42),
+	Size = UDim2.new(1, 0, 0, 1),
+	ZIndex = 3,
+})
+
+local titleLabel = create("TextLabel", {
+	Parent = TopBar,
+	BackgroundTransparency = 1,
+	Position = UDim2.new(0, 14, 0, 0),
+	Size = UDim2.new(1, -84, 1, 0),
+	Font = Enum.Font.GothamBold,
+	Text = "✦ ZENX | HIGHLIGHT ESP",
+	TextSize = 14,
+	TextColor3 = Color3.new(1, 1, 1),
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ZIndex = 4,
+})
+create("UIGradient", { Parent = titleLabel, Color = ColorSequence.new(Theme.Accent, Theme.Accent2) })
+
+local function topButton(text, xOff, hoverColor)
+	local b = create("TextButton", {
+		Parent = TopBar,
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, xOff, 0.5, 0),
+		Size = UDim2.new(0, 28, 0, 28),
+		BackgroundColor3 = Theme.Element,
+		Font = Enum.Font.GothamBold,
+		Text = text,
+		TextSize = 13,
+		TextColor3 = Theme.Text,
+		AutoButtonColor = false,
+		ZIndex = 6,
+	}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+	track(b.MouseEnter:Connect(function() tween(b, 0.15, { BackgroundColor3 = hoverColor }) end))
+	track(b.MouseLeave:Connect(function() tween(b, 0.15, { BackgroundColor3 = Theme.Element }) end))
+	return b
+end
+
+local CloseBtn = topButton("✕", -10, Theme.Danger)
+local MinBtn = topButton("–", -44, Theme.ElementHover)
+
+makeDraggable(TopBar, Main, nil)
+
+local FloatBtn = create("TextButton", {
+	Parent = FloatGui,
+	BackgroundColor3 = Theme.Background,
+	BackgroundTransparency = 0.1,
+	Position = UDim2.new(0, 28, 0.5, -26),
+	Size = UDim2.new(0, 52, 0, 52),
+	Font = Enum.Font.GothamBold,
+	Text = "ZENX",
+	TextSize = 12,
+	TextColor3 = Theme.Accent,
+	AutoButtonColor = false,
+	ZIndex = 5,
+}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+addAccentStroke(FloatBtn, 2)
+local floatWasDragged = makeDraggable(FloatBtn, FloatBtn)
+
+local menuVisible = true
+local function setMenuVisible(state)
+	if isCleanedUp then return end
+	menuVisible = state and true or false
+	MainGui.Enabled = menuVisible
+	FloatGui.Enabled = not menuVisible
+end
+
+track(MinBtn.Activated:Connect(function()
+	setMenuVisible(false)
+end))
+track(FloatBtn.Activated:Connect(function()
+	if not floatWasDragged() then
+		setMenuVisible(true)
+	end
+end))
+
+local Page = create("ScrollingFrame", {
+	Parent = Main,
+	BackgroundTransparency = 1,
+	Position = UDim2.new(0, 12, 0, 50),
+	Size = UDim2.new(1, -24, 1, -60),
+	CanvasSize = UDim2.new(0, 0, 0, 0),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	ScrollBarThickness = 3,
+	ScrollBarImageColor3 = Theme.Accent,
+	ZIndex = 3,
+}, {
+	create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8) }),
+	create("UIPadding", { PaddingRight = UDim.new(0, 4), PaddingBottom = UDim.new(0, 6) }),
+})
+
+local function addToggle(text, default, callback)
+	local f = create("Frame", {
+		Parent = Page,
+		Size = UDim2.new(1, 0, 0, 36),
+		BackgroundColor3 = Theme.Element,
+		BackgroundTransparency = 0.25,
+	}, { corner(8), stroke(Theme.Stroke, 1, 0.3) })
+
+	create("TextLabel", {
+		Parent = f,
+		BackgroundTransparency = 1,
+		Position = UDim2.new(0, 12, 0, 0),
+		Size = UDim2.new(1, -64, 1, 0),
+		Font = Enum.Font.Gotham,
+		Text = text,
+		TextSize = 12,
+		TextColor3 = Theme.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+
+	local pill = create("Frame", {
+		Parent = f,
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -12, 0.5, 0),
+		Size = UDim2.new(0, 38, 0, 20),
+		BackgroundColor3 = Theme.Off,
+	}, { corner(10) })
+
+	local knob = create("Frame", {
+		Parent = pill,
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 3, 0.5, 0),
+		Size = UDim2.new(0, 14, 0, 14),
+		BackgroundColor3 = Theme.Text,
+	}, { corner(10) })
+
+	local hit = create("TextButton", {
+		Parent = f,
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		Text = "",
+		AutoButtonColor = false,
+		ZIndex = 4,
+	})
+
+	local state = default or false
+	local function render()
+		tween(pill, 0.15, { BackgroundColor3 = state and Theme.Accent or Theme.Off })
+		tween(knob, 0.15, { Position = state and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0) })
+	end
+	local function update(v, silent)
+		state = v and true or false
+		render()
+		if not silent and callback then
+			task.spawn(pcall, callback, state)
+		end
+	end
+
+	track(hit.Activated:Connect(function()
+		update(not state, false)
+	end))
+	if state then update(true, false) end
+	return {
+		Get = function() return state end,
+		Set = function(v, silent) update(v, silent) end,
+	}
+end
+
+local function addSlider(text, min, max, default, callback)
+	local f = create("Frame", {
+		Parent = Page,
+		Size = UDim2.new(1, 0, 0, 46),
+		BackgroundColor3 = Theme.Element,
+		BackgroundTransparency = 0.25,
+	}, { corner(8), stroke(Theme.Stroke, 1, 0.3) })
+
+	create("TextLabel", {
+		Parent = f,
+		BackgroundTransparency = 1,
+		Position = UDim2.new(0, 12, 0, 4),
+		Size = UDim2.new(1, -80, 0, 18),
+		Font = Enum.Font.Gotham,
+		Text = text,
+		TextSize = 12,
+		TextColor3 = Theme.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+
+	local valLbl = create("TextLabel", {
+		Parent = f,
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -12, 0, 4),
+		Size = UDim2.new(0, 65, 0, 18),
+		Font = Enum.Font.GothamBold,
+		Text = tostring(math.floor(default * 100 + 0.5)) .. "%",
+		TextSize = 11,
+		TextColor3 = Theme.Accent,
+		TextXAlignment = Enum.TextXAlignment.Right,
+	})
+
+	local bar = create("Frame", {
+		Parent = f,
+		Position = UDim2.new(0, 12, 0, 29),
+		Size = UDim2.new(1, -24, 0, 6),
+		BackgroundColor3 = Theme.Off,
+	}, { corner(6) })
+
+	local fill = create("Frame", {
+		Parent = bar,
+		Size = UDim2.new(math.clamp((default - min) / (max - min), 0, 1), 0, 1, 0),
+		BackgroundColor3 = Theme.Accent,
+	}, { corner(6) })
+
+	local hit = create("TextButton", {
+		Parent = f,
+		Position = UDim2.new(0, 8, 0, 20),
+		Size = UDim2.new(1, -16, 0, 22),
+		BackgroundTransparency = 1,
+		Text = "",
+		AutoButtonColor = false,
+		ZIndex = 4,
+	})
+
+	local sliding = false
+	local function setVal(x)
+		local rel = math.clamp((x - bar.AbsolutePosition.X) / math.max(1, bar.AbsoluteSize.X), 0, 1)
+		local val = min + (max - min) * rel
+		fill.Size = UDim2.new(rel, 0, 1, 0)
+		valLbl.Text = tostring(math.floor(val * 100 + 0.5)) .. "%"
+		if callback then task.spawn(pcall, callback, val) end
+	end
+
+	track(hit.InputBegan:Connect(function(input)
+		if isPress(input) then
+			sliding = true
+			setVal(input.Position.X)
+		end
+	end))
+	track(UserInputService.InputChanged:Connect(function(input)
+		if sliding and isMove(input) then setVal(input.Position.X) end
+	end))
+	track(UserInputService.InputEnded:Connect(function(input)
+		if isPress(input) then sliding = false end
+	end))
+end
+
+local highlights = {}
+local swatchButtons = {}
+
+local function shouldHighlightPlayer(plr)
+	if not plr or plr == LocalPlayer then return false end
+	if Config.TeamCheck and LocalPlayer.Team and plr.Team and LocalPlayer.Team == plr.Team then
+		return false
+	end
+	local char = plr.Character
+	if not (char and char.Parent) then return false end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum and hum.Health <= 0 then return false end
+	return true
+end
+
+local function applyHighlightStyle(hl)
+	if not hl then return end
+	hl.FillColor = Config.Color
+	hl.OutlineColor = Config.Color
+	hl.FillTransparency = Config.FillTransparency
+	hl.OutlineTransparency = Config.OutlineTransparency
+	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+end
+
+local function clearAllHighlights()
+	for _, hl in pairs(highlights) do
+		pcall(function() hl:Destroy() end)
+	end
+	table.clear(highlights)
+end
+
+local function syncHighlights()
+	if not Config.Enabled then
+		clearAllHighlights()
+		return
+	end
+
+	local active = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if shouldHighlightPlayer(plr) then
+			local char = plr.Character
+			active[plr] = true
+			local hl = highlights[plr]
+			if not (hl and hl.Parent) then
+				hl = Instance.new("Highlight")
+				hl.Name = "ZenxPlayerHighlight"
+				hl.Parent = HighlightFolder
+				highlights[plr] = hl
+			end
+			if hl.Adornee ~= char then
+				hl.Adornee = char
+			end
+			applyHighlightStyle(hl)
+		end
+	end
+
+	for plr, hl in pairs(highlights) do
+		if not active[plr] then
+			pcall(function() hl:Destroy() end)
+			highlights[plr] = nil
+		end
+	end
+end
+
+local function refreshColorVisuals()
+	for _, item in ipairs(swatchButtons) do
+		local selected = item.Color == Config.Color
+		item.Stroke.Color = selected and Color3.new(1, 1, 1) or Theme.Stroke
+		item.Stroke.Thickness = selected and 2 or 1
+	end
+	for _, hl in pairs(highlights) do
+		applyHighlightStyle(hl)
+	end
+end
+
+local function addPaletteSection()
+	local box = create("Frame", {
+		Parent = Page,
+		Size = UDim2.new(1, 0, 0, 74),
+		BackgroundColor3 = Theme.Element,
+		BackgroundTransparency = 0.25,
+	}, { corner(8), stroke(Theme.Stroke, 1, 0.3) })
+
+	create("TextLabel", {
+		Parent = box,
+		BackgroundTransparency = 1,
+		Position = UDim2.new(0, 12, 0, 6),
+		Size = UDim2.new(1, -24, 0, 18),
+		Font = Enum.Font.Gotham,
+		Text = "Bảng Màu Highlight",
+		TextSize = 12,
+		TextColor3 = Theme.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+
+	local grid = create("Frame", {
+		Parent = box,
+		BackgroundTransparency = 1,
+		Position = UDim2.new(0, 12, 0, 30),
+		Size = UDim2.new(1, -24, 0, 34),
+	}, {
+		create("UIListLayout", {
+			FillDirection = Enum.FillDirection.Horizontal,
+			HorizontalAlignment = Enum.HorizontalAlignment.Left,
+			VerticalAlignment = Enum.VerticalAlignment.Center,
+			Padding = UDim.new(0, 8),
+		}),
+	})
+
+	for _, preset in ipairs(PRESET_COLORS) do
+		local swStroke = stroke(preset.Color == Config.Color and Color3.new(1, 1, 1) or Theme.Stroke, preset.Color == Config.Color and 2 or 1, 0)
+		local btn = create("TextButton", {
+			Parent = grid,
+			Size = UDim2.new(0, 32, 0, 32),
+			BackgroundColor3 = preset.Color,
+			Text = "",
+			AutoButtonColor = false,
+			ZIndex = 4,
+		}, { corner(8), swStroke })
+
+		table.insert(swatchButtons, {
+			Color = preset.Color,
+			Stroke = swStroke,
+		})
+
+		track(btn.Activated:Connect(function()
+			Config.Color = preset.Color
+			refreshColorVisuals()
+			if Config.Enabled then
+				syncHighlights()
+			end
+		end))
+	end
+end
+
+local function cleanupScript()
+	if isCleanedUp then return end
+	isCleanedUp = true
+	Config.Enabled = false
+	clearAllHighlights()
+	for _, c in ipairs(connections) do
+		pcall(function() c:Disconnect() end)
+	end
+	table.clear(connections)
+	for _, fn in ipairs(cleanups) do
+		pcall(fn)
+	end
+	table.clear(cleanups)
+	table.clear(spinners)
+	env.ZenxHighlightEspCleanup = nil
+end
+
+env.ZenxHighlightEspCleanup = cleanupScript
+
+addToggle("Bật Highlight ESP", false, function(v)
+	Config.Enabled = v
+	syncHighlights()
+end)
+
+addToggle("Team Check (Bỏ Qua Đồng Đội)", true, function(v)
+	Config.TeamCheck = v
+	syncHighlights()
+end)
+
+addPaletteSection()
+
+addSlider("Độ Mờ Viền Highlight", 0, 1, 0.05, function(v)
+	Config.OutlineTransparency = v
+	refreshColorVisuals()
+end)
+
+addSlider("Độ Mờ Nền Highlight", 0, 1, 0.55, function(v)
+	Config.FillTransparency = v
+	refreshColorVisuals()
+end)
+
+track(UserInputService.InputBegan:Connect(function(input, gp)
+	if isCleanedUp or gp or UserInputService:GetFocusedTextBox() then return end
+	if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == Config.MenuKey then
+		setMenuVisible(not menuVisible)
+	end
+end))
+
+local lastSync = 0
+track(RunService.Heartbeat:Connect(function()
+	if isCleanedUp then return end
+	local now = os.clock()
+	if now - lastSync < 0.25 then return end
+	lastSync = now
+	pcall(syncHighlights)
+end))
+
+track(CloseBtn.Activated:Connect(function()
+	cleanupScript()
+end))
